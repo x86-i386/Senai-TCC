@@ -9,9 +9,9 @@ function haversine(a, b) {
 }
 
 function optimizeRoute(origin, stops, options = {}, destination = null) {
-  const averageSpeed = Number(options.averageSpeed || 32);
-  const serviceMinutes = Number(options.serviceMinutes || 6);
-  const emissionFactor = Number(options.emissionFactor || 0.192);
+  const averageSpeed = Number(options.averageSpeed ?? 32);
+  const serviceMinutes = Number(options.serviceMinutes ?? 6);
+  const emissionFactor = Number(options.emissionFactor ?? 0.192);
   const remaining = stops.map((stop, index) => ({ ...stop, originalIndex: index }));
   const orderedStops = [];
   let current = origin;
@@ -40,19 +40,26 @@ function optimizeRoute(origin, stops, options = {}, destination = null) {
   }
 
   const baselineStops = destination ? [...stops, destination] : stops;
-  const baselineKm = baselineStops.reduce((sum, stop, index) => {
+  let baselineKm = 0;
+  const originalOrder = baselineStops.map((stop, index) => {
     const previous = index === 0 ? origin : baselineStops[index - 1];
-    return sum + haversine(previous, stop);
-  }, 0);
+    const leg = haversine(previous, stop);
+    baselineKm += leg;
+    return { ...stop, originalIndex:index, legDistanceKm:Number(leg.toFixed(2)) };
+  });
+  const useOriginal = baselineKm <= distanceKm;
+  if (useOriginal) distanceKm = baselineKm;
   const durationMinutes = Math.round((distanceKm / averageSpeed) * 60 + serviceMinutes * baselineStops.length);
   const baselineDuration = Math.round((baselineKm / averageSpeed) * 60 + serviceMinutes * baselineStops.length);
   const savedDistanceKm = Math.max(0, baselineKm - distanceKm);
 
   return {
     algorithm: 'vizinho-mais-proximo',
-    orderedStops,
+    orderedStops: useOriginal ? originalOrder : orderedStops,
     distanceKm: Number(distanceKm.toFixed(2)),
     durationMinutes,
+    baselineDistanceKm: Number(baselineKm.toFixed(2)),
+    baselineDurationMinutes: baselineDuration,
     savedDistanceKm: Number(savedDistanceKm.toFixed(2)),
     savedMinutes: Math.max(0, baselineDuration - durationMinutes),
     estimatedCo2Kg: Number((distanceKm * emissionFactor).toFixed(2)),

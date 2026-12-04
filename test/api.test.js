@@ -100,7 +100,7 @@ test('o destino fixo permanece por último após ordenar as paradas', async () =
   const response = await request(app).post('/api/optimization/route').set('Authorization', `Bearer ${operatorToken}`)
     .send({
       origin: { lat: -23.55, lng: -46.63 },
-      destination: { name: 'Destino', lat: -23.551, lng: -46.631 },
+      destination: { name: 'Destino', lat: -23.6, lng: -46.69 },
       stops: [{ name: 'Longe', lat: -23.59, lng: -46.68 }, { name: 'Perto', lat: -23.56, lng: -46.64 }]
     }).expect(200);
   assert.deepEqual(response.body.orderedStops.map((stop) => stop.name), ['Perto', 'Longe', 'Destino']);

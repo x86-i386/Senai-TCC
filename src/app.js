@@ -10,8 +10,7 @@ const swaggerUi = require('swagger-ui-express');
 const config = require('./config');
 const schemas = require('./validation');
 const { authenticate, authorize } = require('./middleware/auth');
-const { optimizeRoute } = require('./services/optimizer');
-const { roadRoute } = require('./services/roadRouter');
+const { planRoute } = require('./services/routePlanning');
 const { lookupCep } = require('./services/cepLookup');
 const swaggerDocument = require('./swagger.json');
 
@@ -168,7 +167,7 @@ function createApp(repository) {
     } catch (error) { next(error); }
   });
 
-  app.post('/api/optimization/route', authenticate, authorize('ADMIN', 'MANAGER', 'OPERATOR'), async (req, res) => {
+  app.post('/api/optimization/route', authenticate, authorize('ADMIN', 'MANAGER', 'OPERATOR'), async (req, res, next) => {
     const { origin, destination, stops = [], options = {} } = req.body || {};
     if (!origin || !Array.isArray(stops) || (!destination && !stops.length)) {
       return res.status(422).json({ error: 'Informe a origem e o destino.' });
@@ -184,42 +183,25 @@ function createApp(repository) {
     if (!options || typeof options !== 'object' || Array.isArray(options)) {
       return res.status(422).json({ error: 'As opções da rota são inválidas.' });
     }
+    const routeOptions = { averageSpeed:32, serviceMinutes:6, slaMinutes:180, emissionFactor:0.192 };
+    for (const key of Object.keys(routeOptions)) {
+      if (!Object.hasOwn(options, key)) continue;
+      const value = options[key];
+      const positiveRequired = key === 'averageSpeed' || key === 'slaMinutes';
+      if (!(typeof value === 'number' || (typeof value === 'string' && value.trim())) ||
+          !Number.isFinite(Number(value)) || Number(value) < 0 || (positiveRequired && Number(value) === 0)) {
+        return res.status(422).json({ error: 'As opções da rota devem conter valores numéricos válidos.' });
+      }
+      routeOptions[key] = Number(value);
+    }
     const normalizedOrigin = { ...origin, lat: Number(origin.lat), lng: Number(origin.lng) };
     const normalizedStops = stops.map((stop) => ({ ...stop, lat: Number(stop.lat), lng: Number(stop.lng) }));
     const normalizedDestination = destination ? { ...destination, lat: Number(destination.lat), lng: Number(destination.lng) } : null;
-    const result = optimizeRoute(normalizedOrigin, normalizedStops, options, normalizedDestination);
-    if (config.env !== 'test') {
-      try {
-        const optimizedPoints = [normalizedOrigin, ...result.orderedStops];
-        const baselinePoints = normalizedDestination
-          ? [normalizedOrigin, ...normalizedStops, normalizedDestination]
-          : [normalizedOrigin, ...normalizedStops];
-        const sameOrder = result.orderedStops.every((stop, index) => stop.originalIndex === index);
-        const optimizedRoad = await roadRoute(optimizedPoints);
-        const baselineRoad = sameOrder ? optimizedRoad : await roadRoute(baselinePoints).catch(() => null);
-        const serviceMinutes = Number(options.serviceMinutes || 6) * result.orderedStops.length;
-        result.algorithm = 'vizinho-mais-proximo-com-roteamento-viario';
-        result.routingMode = 'road';
-        result.geometry = optimizedRoad.geometry;
-        result.orderedStops = result.orderedStops.map((stop, index) => ({
-          ...stop,
-          legDistanceKm: Number(optimizedRoad.legDistancesKm[index].toFixed(2))
-        }));
-        result.distanceKm = Number(optimizedRoad.distanceKm.toFixed(2));
-        result.durationMinutes = Math.round(optimizedRoad.drivingMinutes + serviceMinutes);
-        result.serviceLevel = result.durationMinutes <= Number(options.slaMinutes || 180) ? 'DENTRO_DO_SLA' : 'RISCO_DE_ATRASO';
-        result.savedDistanceKm = baselineRoad ? Number(Math.max(0, baselineRoad.distanceKm - optimizedRoad.distanceKm).toFixed(2)) : null;
-        result.savedMinutes = baselineRoad ? Math.max(0, Math.round(baselineRoad.drivingMinutes - optimizedRoad.drivingMinutes)) : null;
-        result.estimatedCo2Kg = Number((result.distanceKm * Number(options.emissionFactor || 0.192)).toFixed(2));
-        result.co2SavedKg = baselineRoad ? Number((result.savedDistanceKm * Number(options.emissionFactor || 0.192)).toFixed(2)) : null;
-      } catch (error) {
-        console.warn('Roteamento viário indisponível:', error.message);
-        result.routingMode = 'estimated-fallback';
-      }
-    } else {
-      result.routingMode = 'estimated-test';
-    }
-    res.json(result);
+    try {
+      res.json(await planRoute(normalizedOrigin, normalizedStops, normalizedDestination, routeOptions, {
+        useRoad:config.env !== 'test'
+      }));
+    } catch (error) { next(error); }
   });
 
   app.post('/api/simulations/run', authenticate, authorize('ADMIN', 'MANAGER'), async (req, res, next) => {

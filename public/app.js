@@ -207,13 +207,25 @@ $('#optimize-route').addEventListener('click', async () => {
     const m = map('route-map', [origin.lat, origin.lng], 13);
     const routePoints = [origin, ...route.orderedStops];
     const approximate = routePoints.some((point) => point.precision === 'street');
-    const saved = route.savedDistanceKm == null ? '—' : `${num(route.savedDistanceKm, 1)} km`;
-    const co2 = route.co2SavedKg == null ? '—' : `${num(route.co2SavedKg, 1)} kg`;
+    const metric = (value, unit, digits = 0) => value == null ? '—' : `${num(value, digits)} ${unit}`;
+    const comparisonNote = {
+      'same-order': rows.length <= 1 ? 'Com até uma parada, a sequência é fixa e a economia fica em zero.' : 'A sequência sugerida coincide com a ordem informada.',
+      unavailable:'O roteador não conseguiu comparar as duas sequências. Os valores de economia estão indisponíveis.',
+      road:`Na ordem informada: ${metric(route.baselineDistanceKm, 'km', 2)} e ${metric(route.baselineDurationMinutes, 'min')}.`,
+      estimated:`Na ordem informada, em linha reta: ${metric(route.baselineDistanceKm, 'km', 2)} e ${metric(route.baselineDurationMinutes, 'min')} estimados.`
+    }[route.comparisonMode];
     result.innerHTML = `<h4>Sequência do trajeto</h4><p class="route-mode">${real ? 'Rota pelas ruas · OSRM' : 'Roteador indisponível. Exibindo estimativas em linha reta.'}</p>
       ${approximate ? '<p class="route-mode">Alguns pontos são aproximados pelo logradouro.</p>' : ''}
       <ol>${route.orderedStops.map((stop) => `<li>${esc(stop.name)} <small>${num(stop.legDistanceKm, 1)} km</small></li>`).join('')}</ol>
-      <div class="route-metrics"><div><small>Distância</small><strong>${num(route.distanceKm, 1)} km</strong></div><div><small>Tempo</small><strong>${route.durationMinutes} min</strong></div>
-      <div><small>Economia</small><strong>${saved}</strong></div><div><small>CO₂ evitado</small><strong>${co2}</strong></div></div>`;
+      <div class="route-metrics">
+        <div><small>Distância</small><strong>${metric(route.distanceKm, 'km', 2)}</strong></div>
+        <div><small>Tempo estimado</small><strong>${metric(route.durationMinutes, 'min')}</strong></div>
+        <div><small>Distância economizada</small><strong>${metric(route.savedDistanceKm, 'km', 2)}</strong></div>
+        <div><small>Tempo economizado</small><strong>${metric(route.savedMinutes, 'min')}</strong></div>
+        <div><small>CO₂ total estimado</small><strong>${metric(route.estimatedCo2Kg, 'kg', 2)}</strong></div>
+        <div><small>CO₂ evitado estimado</small><strong>${metric(route.co2SavedKg, 'kg', 2)}</strong></div>
+      </div>
+      ${comparisonNote ? `<p class="route-mode">${comparisonNote}</p>` : ''}`;
     result.classList.remove('hidden');
     const markers = routePoints.map(({lat, lng}) => [lat, lng]);
     if (real) {
