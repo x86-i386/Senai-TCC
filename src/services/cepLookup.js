@@ -43,17 +43,10 @@ function normalizeName(value) {
   return String(value || '').normalize('NFD').replace(/\p{Diacritic}/gu, '').trim().toLowerCase();
 }
 
-async function locateStreet(cep, address, requestJson) {
+function streetCandidates(features, address) {
   const { street, neighborhood, city, stateName } = address;
-  if (!street || !stateName) return null;
-  const url = new URL(geocoderUrl);
-  const postalCode = `${cep.slice(0,5)}-${cep.slice(5)}`;
-  url.search = new URLSearchParams({ q:[street, neighborhood, city, postalCode].filter(Boolean).join(', '), limit:'8', countrycode:'BR' });
-  const { response, data } = await requestJson(url.href);
-  if (!response.ok || !Array.isArray(data.features)) return null;
-
-  let streetMatch = null;
-  for (const { properties = {}, geometry } of data.features) {
+  const matches = [];
+  for (const { properties = {}, geometry } of features) {
     if (properties.countrycode !== 'BR' ||
         normalizeName(properties.city) !== normalizeName(city) ||
         normalizeName(properties.state) !== normalizeName(stateName)) continue;
@@ -63,14 +56,62 @@ async function locateStreet(cep, address, requestJson) {
     const latitude = coordinate(lat, 90);
     const longitude = coordinate(lng, 180);
     if (latitude === null || longitude === null || (latitude === 0 && longitude === 0)) continue;
-    const point = { latitude, longitude, precision:'street' };
-    if (normalizeCep(properties.postcode) === cep) return { ...point, precision:'cep' };
-    if (!streetMatch && properties.type === 'street' && neighborhood &&
-        [properties.district, properties.locality].some((name) => normalizeName(name) === normalizeName(neighborhood))) {
-      streetMatch = point;
+    matches.push({
+      latitude, longitude, cep:normalizeCep(properties.postcode), type:properties.type,
+      sameNeighborhood: Boolean(neighborhood) &&
+        [properties.district, properties.locality].some((name) => normalizeName(name) === normalizeName(neighborhood))
+    });
+  }
+  return matches;
+}
+
+async function locateStreet(cep, address, requestJson) {
+  const { street, neighborhood, city, stateName } = address;
+  if (!street || !stateName) return null;
+  const postalCode = `${cep.slice(0,5)}-${cep.slice(5)}`;
+  const queries = [[street, neighborhood, city, postalCode], [street, city, stateName]];
+  for (const [index, terms] of queries.entries()) {
+    try {
+      const url = new URL(geocoderUrl);
+      url.search = new URLSearchParams({ q:terms.filter(Boolean).join(', '), limit:'8', countrycode:'BR' });
+      const { response, data } = await requestJson(url.href);
+      if (!response.ok || !Array.isArray(data.features)) continue;
+      const matches = streetCandidates(data.features, address);
+      const exact = matches.find((match) => match.cep === cep);
+      if (exact) return { latitude:exact.latitude, longitude:exact.longitude, precision:'cep' };
+      const streets = matches.filter((match) => match.type === 'street');
+      const nearby = streets.find((match) => match.cep.length === 8 && match.cep.startsWith(cep.slice(0,4)));
+      // Quando os bairros divergem, exija a mesma faixa postal e descarte ruas homônimas distantes.
+      const consistent = nearby && streets.every((match) =>
+        Math.hypot(match.latitude - nearby.latitude, match.longitude - nearby.longitude) < 0.006);
+      const match = streets.find((candidate) => candidate.sameNeighborhood) || (index === 1 && consistent ? nearby : null);
+      if (match) return { latitude:match.latitude, longitude:match.longitude, precision:'street' };
+    } catch (_error) {
+      // O endereço postal continua disponível mesmo quando a busca cartográfica falha.
     }
   }
-  return streetMatch;
+  return null;
+}
+
+async function locateCity(city, stateName, requestJson) {
+  if (!stateName) return null;
+  try {
+    const url = new URL(geocoderUrl);
+    url.search = new URLSearchParams({q:`${city}, ${stateName}`, limit:'4', countrycode:'BR'});
+    const {response, data} = await requestJson(url.href);
+    if (!response.ok || !Array.isArray(data.features)) return null;
+    const match = data.features.find(({properties = {}, geometry}) =>
+      properties.countrycode === 'BR' && ['city', 'town', 'municipality'].includes(properties.osm_value) &&
+      normalizeName(properties.name) === normalizeName(city) &&
+      normalizeName(properties.state) === normalizeName(stateName) && geometry?.type === 'Point');
+    const [lng, lat] = match?.geometry.coordinates || [];
+    const latitude = coordinate(lat, 90);
+    const longitude = coordinate(lng, 180);
+    if (latitude !== null && longitude !== null) return [latitude, longitude];
+  } catch (_error) {
+    // O mapa ainda pode ser navegado sem um centro sugerido.
+  }
+  return null;
 }
 
 async function lookupCep(value, { fetchImpl = fetch, timeoutMs = 2800 } = {}) {
@@ -107,14 +148,10 @@ async function lookupCep(value, { fetchImpl = fetch, timeoutMs = 2800 } = {}) {
   }
 
   if (addressFound) {
-    let point;
-    try {
-      point = await locateStreet(cep, { ...addressFound.result, stateName:addressFound.stateName }, requestJson);
-    } catch (_error) {
-      throw cepError('O endereço foi encontrado, mas o serviço do mapa está indisponível. Tente novamente em instantes.', 503);
-    }
+    const point = await locateStreet(cep, { ...addressFound.result, stateName:addressFound.stateName }, requestJson);
     if (point) return { ...addressFound.result, ...point, geocoder:'photon' };
-    throw cepError('O CEP foi encontrado, mas está sem coordenadas para o mapa. Tente um CEP de rua próximo.', 422);
+    const mapCenter = await locateCity(addressFound.result.city, addressFound.stateName, requestJson);
+    return { ...addressFound.result, latitude:null, longitude:null, precision:'unavailable', mapCenter };
   }
   if (notFound) throw cepError('CEP não encontrado. Confira os oito números.', 404);
   throw cepError('Os serviços de CEP estão temporariamente indisponíveis. Tente novamente em instantes.', 503);

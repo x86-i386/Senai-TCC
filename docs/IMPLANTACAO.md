@@ -48,6 +48,6 @@ Exporte dados relevantes, se houver. O banco gratuito não possui backup gerenci
 
 ## Integrações de CEP e rotas
 
-A busca por CEP tenta AwesomeAPI e BrasilAPI. Quando essas fontes não devolvem coordenadas, o sistema usa o endereço do ViaCEP para buscar o logradouro no Photon/OpenStreetMap. O mapa identifica os pontos aproximados.
+A busca por CEP tenta AwesomeAPI e BrasilAPI. Quando essas fontes não devolvem coordenadas, o sistema usa o endereço do ViaCEP para buscar o logradouro no Photon/OpenStreetMap. O mapa identifica os pontos aproximados. Se o endereço postal for encontrado sem um ponto confiável, o formulário mantém o endereço e permite marcar o ponto no mapa.
 
 É possível configurar `GEOCODING_API_URL` para apontar a outra instância do Photon e `ROUTING_API_URL` para apontar a outra instância do OSRM.

@@ -51,11 +51,15 @@ test('não confunde falha de provedor com CEP inexistente', async () => {
 });
 
 test('recusa coordenadas vazias de um CEP que existe', async () => {
-  await assert.rejects(() => lookupCep('01001000', { fetchImpl: async (url) => {
+  const result = await lookupCep('01001000', { fetchImpl: async (url) => {
     if (url.includes('awesomeapi')) return { ok: true, json: async () => ({ city: 'São Paulo', state: 'SP', lat: null, lng: '' }) };
     if (url.includes('viacep')) return { ok: true, json: async () => ({ localidade: 'São Paulo', uf: 'SP' }) };
     throw new Error('Indisponível');
-  } }), { status: 422, message: /sem coordenadas/ });
+  } });
+  assert.equal(result.city, 'São Paulo');
+  assert.equal(result.latitude, null);
+  assert.equal(result.longitude, null);
+  assert.equal(result.precision, 'unavailable');
 });
 
 test('confere rua, bairro e cidade antes de usar um ponto aproximado do Photon', async () => {
@@ -78,4 +82,28 @@ test('confere rua, bairro e cidade antes de usar um ponto aproximado do Photon',
   assert.equal(result.precision, 'street');
   assert.equal(result.latitude, -22.6759811);
   assert.equal(result.longitude, -43.4385277);
+});
+
+test('localiza a Rua Claudina quando o bairro do mapa diverge do cadastro postal', async () => {
+  const locator = (ambiguous = false) => async (url) => {
+    if (url.includes('viacep')) return {ok:true, json:async () => ({
+      logradouro:'Rua Claudina', bairro:'Parque Martinho', localidade:'Belford Roxo', uf:'RJ', estado:'Rio de Janeiro'
+    })};
+    if (!url.includes('photon')) throw new Error('Indisponível');
+    const query = new URL(url).searchParams.get('q');
+    const street = {
+      properties:{name:'Rua Claudina', type:'street', countrycode:'BR', city:'Belford Roxo',
+        state:'Rio de Janeiro', district:'Lote XV', postcode:'26182-035'},
+      geometry:{type:'Point', coordinates:[-43.3299286,-22.7117335]}
+    };
+    const distant = {...street, geometry:{type:'Point', coordinates:[-43.34,-22.79]}};
+    const features = query.startsWith('Rua Claudina, Belford Roxo') ? (ambiguous ? [street, distant] : [street]) : [];
+    return {ok:true, json:async () => ({features})};
+  };
+
+  const result = await lookupCep('26183520', {fetchImpl:locator()});
+  assert.equal(result.address, 'Rua Claudina, Parque Martinho, Belford Roxo, RJ');
+  assert.equal(result.precision, 'street');
+  assert.equal(result.latitude, -22.7117335);
+  assert.equal((await lookupCep('26183520', {fetchImpl:locator(true)})).precision, 'unavailable');
 });

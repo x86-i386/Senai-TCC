@@ -83,7 +83,9 @@ async function changeDeliveryStatus(id,status){if(!can('deliveries'))return toas
 async function loadVehicles(){try{state.vehicles=(await api('/vehicles')).data;const summary={Total:state.vehicles.length,'Em rota':state.vehicles.filter(x=>x.status==='EM_ROTA').length,Disponíveis:state.vehicles.filter(x=>x.status==='DISPONIVEL').length,'Baixa emissão':state.vehicles.filter(x=>['ELETRICO','BICICLETA'].includes(x.type)).length};$('#fleet-summary').innerHTML=Object.entries(summary).map(([k,v])=>`<div class="summary-item"><span>${k}</span><strong>${v}</strong></div>`).join('');$('#vehicles-grid').innerHTML=state.vehicles.map(v=>`<article class="vehicle-card"><div class="vehicle-visual">${icon('truck')}</div><div class="vehicle-top"><span class="section-label">${esc(v.type)}</span><span class="badge badge--${badge(v.status)}">${labels[v.status]}</span></div><h3>${esc(v.model)}</h3><p>${esc(v.plate)} · ${esc(v.driver_name||'Sem condutor')}</p><div class="vehicle-stats"><div><small>Capacidade</small><strong>${num(v.capacity_kg)} kg</strong></div><div><small>Energia</small><strong>${['ELETRICO','BICICLETA'].includes(v.type)?'Baixa emissão':'Combustão'}</strong></div></div>${can('fleet')?`<div class="row-actions" style="margin-top:18px"><button onclick="openEntityModal('vehicles',${v.id})">Editar</button><button onclick="deleteEntity('vehicles',${v.id})">Excluir</button></div>`:''}</article>`).join('')}catch(err){toast(err.message,'error')}}
 
 const cepRequests = new WeakMap();
+const cepLocationControls = new WeakMap();
 const cepDigits = (value) => value.replace(/\D/g, '');
+const hasCoordinates = (location) => Number.isFinite(location?.latitude) && Number.isFinite(location?.longitude);
 
 function lookupCepInput(input) {
   const digits = cepDigits(input.value);
@@ -112,8 +114,73 @@ function reportCepError(error) {
   if (error.name !== 'AbortError') toast(error.message, 'error');
 }
 
+function pickMapLocation(location) {
+  const dialog = $('#location-picker');
+  const confirm = $('#location-confirm');
+  const found = hasCoordinates(location);
+  const initial = found ? [location.latitude, location.longitude] : location.mapCenter || [-14.2, -51.9];
+  $('#location-picker-address').textContent = location.address;
+  dialog.returnValue = '';
+  confirm.disabled = true;
+  dialog.showModal();
+  const m = map('location-picker-map', initial, found ? 16 : location.mapCenter ? 12 : 4);
+  let selected = false;
+  const updateConfirm = () => {
+    confirm.disabled = m.getZoom() < 12 || (!selected && m.getCenter().equals(L.latLng(initial)));
+  };
+  m.on('moveend zoomend', updateConfirm);
+  m.on('click', (event) => {
+    selected = true;
+    m.panTo(event.latlng, {animate:false});
+    updateConfirm();
+  });
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => {
+      const {lat, lng} = m.getCenter();
+      m.remove();
+      delete state.maps['location-picker-map'];
+      resolve(dialog.returnValue === 'confirm' ? {latitude:lat, longitude:lng, precision:'manual'} : null);
+    }, {once:true});
+  });
+}
+
+function bindLocationControl(input, anchor) {
+  const control = document.createElement('div');
+  control.className = 'cep-location-control';
+  control.hidden = true;
+  const message = document.createElement('span');
+  message.setAttribute('role', 'status');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'text-link';
+  control.append(message, button);
+  anchor.after(control);
+  const state = {control, message, button, manual:null};
+  cepLocationControls.set(input, state);
+  return state;
+}
+
+function showCepLocation(input, location) {
+  const details = cepLocationControls.get(input);
+  const display = details.manual ? {...location, ...details.manual} : location;
+  details.control.hidden = display.precision === 'cep';
+  details.message.textContent = {
+    street:'Ponto aproximado pelo logradouro.',
+    manual:'Ponto marcado no mapa.',
+    unavailable:'Endereço encontrado. Marque o ponto no mapa.'
+  }[display.precision] || '';
+  details.button.textContent = hasCoordinates(display) ? 'Ajustar ponto no mapa' : 'Marcar no mapa';
+  details.button.onclick = async () => {
+    const point = await pickMapLocation(display);
+    if (!point || !input.isConnected || cepDigits(input.value) !== location.cep) return;
+    details.manual = point;
+    showCepLocation(input, location);
+  };
+  return display;
+}
+
 async function routePoint(cepInput, nameInput) {
-  const location = await lookupCepInput(cepInput);
+  const location = showCepLocation(cepInput, await lookupCepInput(cepInput));
   if (!nameInput.value.trim()) nameInput.value = location.address;
   return {name:nameInput.value, lat:location.latitude, lng:location.longitude, precision:location.precision, geocoder:location.geocoder};
 }
@@ -122,6 +189,11 @@ function bindCep(cepInput, onChange, onLookup) {
   cepInput.addEventListener('input', () => {
     cepInput.value = formatCep(cepInput.value);
     cepRequests.delete(cepInput);
+    const details = cepLocationControls.get(cepInput);
+    if (details) {
+      details.manual = null;
+      details.control.hidden = true;
+    }
     cepInput.classList.remove('is-loading');
     onChange();
   });
@@ -131,7 +203,9 @@ function bindCep(cepInput, onChange, onLookup) {
 }
 
 function bindRouteCep(cepInput, nameInput) {
+  const details = bindLocationControl(cepInput, nameInput.closest('.stop-row') || nameInput.closest('label'));
   bindCep(cepInput, () => { nameInput.value = ''; }, () => routePoint(cepInput, nameInput));
+  return details.control;
 }
 
 const routeOrigin = [$('#route-origin-cep'), $('#route-origin-name')];
@@ -154,9 +228,9 @@ function addStop() {
   const row = document.createElement('div');
   row.className = 'stop-row';
   row.innerHTML = '<input class="stop-cep" inputmode="numeric" autocomplete="postal-code" placeholder="CEP da parada" aria-label="CEP da parada"><input class="stop-name" placeholder="Nome ou endereço automático" aria-label="Nome da parada"><button type="button" aria-label="Remover parada">×</button>';
-  bindRouteCep($('.stop-cep', row), $('.stop-name', row));
-  row.querySelector('button').onclick = () => row.remove();
   $('#route-stops').append(row);
+  const control = bindRouteCep($('.stop-cep', row), $('.stop-name', row));
+  row.querySelector('button').onclick = () => { row.remove(); control.remove(); };
 }
 
 $('#add-stop').addEventListener('click', () => { if (can('routes')) addStop(); });
@@ -164,15 +238,17 @@ $('#optimize-route').addEventListener('click', async () => {
   if (!can('routes')) return toast('Seu perfil não permite calcular rotas.', 'error');
   const button = $('#optimize-route');
   const result = $('#route-result');
-  const rows = $$('.stop-row');
+  const rows = $$('.stop-row').filter((row) => $('.stop-cep', row).value.trim() || $('.stop-name', row).value.trim());
   const inputs = [routeOrigin, ...rows.map((row) => [$('.stop-cep', row), $('.stop-name', row)]), routeDestination];
-  const controls = [...$$('#view-routes input, #route-stops button'), $('#add-stop'), button];
+  const controls = [...$$('#view-routes input, #route-stops button, #view-routes .cep-location-control button'), $('#add-stop'), button];
   controls.forEach((control) => { control.disabled = true; });
   button.textContent = 'Consultando CEPs...';
   result.classList.add('hidden');
   try {
-    const m = map('route-map', [-23.557, -46.66], 13);
     const [origin, ...points] = await Promise.all(inputs.map((fields) => routePoint(...fields)));
+    if ([origin, ...points].some((point) => !Number.isFinite(point.lat) || !Number.isFinite(point.lng))) {
+      return toast('Marque no mapa os pontos indicados e calcule a rota novamente.', 'error');
+    }
     const destination = points.pop();
     button.textContent = 'Calculando pelas ruas...';
     const route = await api('/optimization/route', {
@@ -180,6 +256,7 @@ $('#optimize-route').addEventListener('click', async () => {
       body:JSON.stringify({origin, destination, stops:points, options:{averageSpeed:29, serviceMinutes:7, slaMinutes:180}})
     });
     const real = route.routingMode === 'road';
+    const m = map('route-map', [origin.lat, origin.lng], 13);
     const routePoints = [origin, ...route.orderedStops];
     const approximate = routePoints.some((point) => point.precision === 'street');
     const saved = route.savedDistanceKm == null ? '—' : `${num(route.savedDistanceKm, 1)} km`;
@@ -221,7 +298,7 @@ const defs={deliveries:[['recipient','Destinatário','text'],['cep','CEP','text'
 function field([name,label,type,optsOrClass,maybeClass],d){const cls=(['textarea','readonly'].includes(type)?optsOrClass:maybeClass)||'';let c;if(type==='select'){const opts=optsOrClass.map(x=>Array.isArray(x)?x:[x,labels[x]||x]);c=`<select name="${name}">${opts.map(([v,l])=>`<option value="${v}" ${String(d[name]??'')===String(v)?'selected':''}>${l}</option>`).join('')}</select>`}else if(type==='vehicle')c=`<select name="${name}"><option value="">Sem veículo</option>${state.vehicles.map(v=>`<option value="${v.id}" ${d[name]===v.id?'selected':''}>${esc(v.plate)} — ${esc(v.model)}</option>`).join('')}</select>`;else if(type==='textarea')c=`<textarea name="${name}" rows="3">${esc(d[name]||'')}</textarea>`;else if(type==='readonly')c=`<input name="${name}" value="${esc(d[name]||'')}" readonly>`;else{let value=d[name]??'';if(type==='datetime-local'&&value)value=new Date(value).toISOString().slice(0,16);c=`<input name="${name}" type="${type}" value="${esc(value)}" ${type==='number'?'step="any"':''}>`}return`<label class="${cls}">${label}${c}</label>`}
 function formatCep(value){const digits=String(value||'').replace(/\D/g,'').slice(0,8);return digits.length>5?`${digits.slice(0,5)}-${digits.slice(5)}`:digits}
 async function fillAddressFromCep(input, address) {
-  const location = await lookupCepInput(input);
+  const location = showCepLocation(input, await lookupCepInput(input));
   if ($('#entity-modal').open && !address.value.trim()) address.value = location.address;
   address.title = location.precision === 'street' ? 'Localização aproximada pelo logradouro.' : '';
   return location;
@@ -246,6 +323,7 @@ async function openEntityModal(resource, id = null) {
       cep.inputMode = 'numeric';
       cep.autocomplete = 'postal-code';
       const target = $('#modal-fields [name=address],#modal-fields [name=location_name]');
+      bindLocationControl(cep, target.closest('label'));
       target.placeholder = resource === 'deliveries' ? 'Preenchido pelo CEP; acrescente o número' : 'Preenchido automaticamente pelo CEP';
       bindCep(cep, () => { target.value = ''; target.title = ''; }, () => fillAddressFromCep(cep, target));
     }
@@ -281,6 +359,7 @@ $('#entity-form').addEventListener('submit', async (event) => {
     if (cep) {
       delete form.location_name;
       if (location) {
+        if (!hasCoordinates(location)) throw new Error('Marque o endereço no mapa para salvar.');
         form.cep = formatCep(location.cep);
         form.latitude = location.latitude;
         form.longitude = location.longitude;

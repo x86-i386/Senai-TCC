@@ -43,9 +43,9 @@
         "summary": "Consulta endereço e coordenadas de um CEP",
         "parameters": [{ "name": "cep", "in": "path", "required": true, "schema": { "type": "string" }, "example": "01001000" }],
         "responses": {
-          "200": { "description": "Endereço e coordenadas encontrados" },
+          "200": { "description": "Endereço encontrado. Quando a precisão é unavailable, latitude e longitude são nulas e o ponto deve ser escolhido no mapa." },
           "404": { "description": "CEP não encontrado" },
-          "422": { "description": "CEP inválido ou sem coordenadas" },
+          "422": { "description": "Formato de CEP inválido" },
           "503": { "description": "Provedores de CEP indisponíveis" }
         }
       }
