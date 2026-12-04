@@ -93,27 +93,6 @@ async function locateStreet(cep, address, requestJson) {
   return null;
 }
 
-async function locateCity(city, stateName, requestJson) {
-  if (!stateName) return null;
-  try {
-    const url = new URL(geocoderUrl);
-    url.search = new URLSearchParams({q:`${city}, ${stateName}`, limit:'4', countrycode:'BR'});
-    const {response, data} = await requestJson(url.href);
-    if (!response.ok || !Array.isArray(data.features)) return null;
-    const match = data.features.find(({properties = {}, geometry}) =>
-      properties.countrycode === 'BR' && ['city', 'town', 'municipality'].includes(properties.osm_value) &&
-      normalizeName(properties.name) === normalizeName(city) &&
-      normalizeName(properties.state) === normalizeName(stateName) && geometry?.type === 'Point');
-    const [lng, lat] = match?.geometry.coordinates || [];
-    const latitude = coordinate(lat, 90);
-    const longitude = coordinate(lng, 180);
-    if (latitude !== null && longitude !== null) return [latitude, longitude];
-  } catch (_error) {
-    // O mapa ainda pode ser navegado sem um centro sugerido.
-  }
-  return null;
-}
-
 async function lookupCep(value, { fetchImpl = fetch, timeoutMs = 2800 } = {}) {
   const cep = normalizeCep(value);
   if (cep.length !== 8) throw cepError('Informe um CEP válido com 8 números.', 422);
@@ -150,8 +129,7 @@ async function lookupCep(value, { fetchImpl = fetch, timeoutMs = 2800 } = {}) {
   if (addressFound) {
     const point = await locateStreet(cep, { ...addressFound.result, stateName:addressFound.stateName }, requestJson);
     if (point) return { ...addressFound.result, ...point, geocoder:'photon' };
-    const mapCenter = await locateCity(addressFound.result.city, addressFound.stateName, requestJson);
-    return { ...addressFound.result, latitude:null, longitude:null, precision:'unavailable', mapCenter };
+    return { ...addressFound.result, latitude:null, longitude:null, precision:'unavailable' };
   }
   if (notFound) throw cepError('CEP não encontrado. Confira os oito números.', 404);
   throw cepError('Os serviços de CEP estão temporariamente indisponíveis. Tente novamente em instantes.', 503);
