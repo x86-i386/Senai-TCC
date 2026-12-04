@@ -57,3 +57,25 @@ test('recusa coordenadas vazias de um CEP que existe', async () => {
     throw new Error('Indisponível');
   } }), { status: 422, message: /sem coordenadas/ });
 });
+
+test('confere rua, bairro e cidade antes de usar um ponto aproximado do Photon', async () => {
+  const street = {
+    name: 'Rua José de Anchieta', type: 'street', countrycode: 'BR', city: 'Nova Iguaçu',
+    state: 'Rio de Janeiro', district: 'Vila de Cava', postcode: '26031-570'
+  };
+  const match = (properties, coordinates) => ({ properties, geometry: { type:'Point', coordinates } });
+  const result = await lookupCep('26052-390', { fetchImpl: async (url) => {
+    if (url.includes('viacep')) return { ok: true, json: async () => ({
+      logradouro:street.name, bairro:street.district, localidade:street.city, uf:'RJ', estado:street.state
+    }) };
+    if (url.includes('photon')) return { ok: true, json: async () => ({ features: [
+      match({ ...street, city:'Outro município', postcode:'26052-390' }, [-43.5,-22.7]),
+      match(street, [-43.4385277,-22.6759811])
+    ] }) };
+    throw new Error('Indisponível');
+  } });
+  assert.equal(result.geocoder, 'photon');
+  assert.equal(result.precision, 'street');
+  assert.equal(result.latitude, -22.6759811);
+  assert.equal(result.longitude, -43.4385277);
+});

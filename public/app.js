@@ -115,7 +115,7 @@ function reportCepError(error) {
 async function routePoint(cepInput, nameInput) {
   const location = await lookupCepInput(cepInput);
   if (!nameInput.value.trim()) nameInput.value = location.address;
-  return {name:nameInput.value, lat:location.latitude, lng:location.longitude};
+  return {name:nameInput.value, lat:location.latitude, lng:location.longitude, precision:location.precision, geocoder:location.geocoder};
 }
 
 function bindCep(cepInput, onChange, onLookup) {
@@ -180,19 +180,25 @@ $('#optimize-route').addEventListener('click', async () => {
       body:JSON.stringify({origin, destination, stops:points, options:{averageSpeed:29, serviceMinutes:7, slaMinutes:180}})
     });
     const real = route.routingMode === 'road';
+    const routePoints = [origin, ...route.orderedStops];
+    const approximate = routePoints.some((point) => point.precision === 'street');
     const saved = route.savedDistanceKm == null ? '—' : `${num(route.savedDistanceKm, 1)} km`;
     const co2 = route.co2SavedKg == null ? '—' : `${num(route.co2SavedKg, 1)} kg`;
     result.innerHTML = `<h4>Sequência do trajeto</h4><p class="route-mode">${real ? 'Rota pelas ruas · OSRM' : 'Roteador indisponível. Exibindo estimativas em linha reta.'}</p>
+      ${approximate ? '<p class="route-mode">Alguns pontos são aproximados pelo logradouro.</p>' : ''}
       <ol>${route.orderedStops.map((stop) => `<li>${esc(stop.name)} <small>${num(stop.legDistanceKm, 1)} km</small></li>`).join('')}</ol>
       <div class="route-metrics"><div><small>Distância</small><strong>${num(route.distanceKm, 1)} km</strong></div><div><small>Tempo</small><strong>${route.durationMinutes} min</strong></div>
       <div><small>Economia</small><strong>${saved}</strong></div><div><small>CO₂ evitado</small><strong>${co2}</strong></div></div>`;
     result.classList.remove('hidden');
-    const markers = [origin, ...route.orderedStops].map(({lat, lng}) => [lat, lng]);
+    const markers = routePoints.map(({lat, lng}) => [lat, lng]);
     if (real) {
       L.polyline(route.geometry, {color:'#16c8bd', weight:6, opacity:.92}).addTo(m);
       m.attributionControl.addAttribution('<a href="https://project-osrm.org/">OSRM</a> · &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>');
     }
-    [origin, ...route.orderedStops].forEach((point, index) => {
+    if (routePoints.some((point) => point.geocoder === 'photon')) {
+      m.attributionControl.addAttribution('<a href="https://photon.komoot.io/">Photon</a> · &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>');
+    }
+    routePoints.forEach((point, index) => {
       const label = index === 0 ? 'Origem' : index === markers.length - 1 ? 'Destino' : `Parada ${index}`;
       L.marker(markers[index], {icon:marker(index ? '#16c8bd' : '#147fbd')}).bindPopup(`<strong>${label}</strong><br>${esc(point.name)}`).addTo(m);
     });
@@ -217,6 +223,7 @@ function formatCep(value){const digits=String(value||'').replace(/\D/g,'').slice
 async function fillAddressFromCep(input, address) {
   const location = await lookupCepInput(input);
   if ($('#entity-modal').open && !address.value.trim()) address.value = location.address;
+  address.title = location.precision === 'street' ? 'Localização aproximada pelo logradouro.' : '';
   return location;
 }
 
@@ -240,7 +247,7 @@ async function openEntityModal(resource, id = null) {
       cep.autocomplete = 'postal-code';
       const target = $('#modal-fields [name=address],#modal-fields [name=location_name]');
       target.placeholder = resource === 'deliveries' ? 'Preenchido pelo CEP; acrescente o número' : 'Preenchido automaticamente pelo CEP';
-      bindCep(cep, () => { target.value = ''; }, () => fillAddressFromCep(cep, target));
+      bindCep(cep, () => { target.value = ''; target.title = ''; }, () => fillAddressFromCep(cep, target));
     }
     $('#modal-error').classList.add('hidden');
     $('#entity-modal').showModal();

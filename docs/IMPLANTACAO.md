@@ -45,3 +45,9 @@ O serviço gratuito hiberna depois de um período sem acessos. Abra o endereço 
 ## Encerramento após a apresentação
 
 Exporte dados relevantes, se houver. O banco gratuito não possui backup gerenciado. Depois do período de apresentação, o banco pode expirar naturalmente ou os recursos podem ser removidos pelo painel do Render.
+
+## Integrações de CEP e rotas
+
+A busca por CEP tenta AwesomeAPI e BrasilAPI. Quando essas fontes não devolvem coordenadas, o sistema usa o endereço do ViaCEP para buscar o logradouro no Photon/OpenStreetMap. O mapa identifica os pontos aproximados.
+
+É possível configurar `GEOCODING_API_URL` para apontar a outra instância do Photon e `ROUTING_API_URL` para apontar a outra instância do OSRM.
