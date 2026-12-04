@@ -46,7 +46,28 @@ async function navigate(view){if(view==='users'&&!can('users')){toast('Seu perfi
 $$('[data-view]').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.view)));$$('[data-go]').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.go)));$('#sidebar-open').addEventListener('click',()=>$('#sidebar').classList.add('open'));$('#sidebar-close').addEventListener('click',()=>$('#sidebar').classList.remove('open'));
 
 function marker(color){return L.divIcon({className:'',html:`<span style="display:block;width:17px;height:17px;border-radius:50% 50% 50% 8%;transform:rotate(-45deg);background:${color};border:3px solid white;box-shadow:0 3px 8px #3458"></span>`,iconSize:[22,22]})}
-function map(id,center=[-23.56,-46.66],zoom=12){if(state.maps[id]){state.maps[id].stop();state.maps[id].remove()}const m=L.map(id,{zoomControl:false,attributionControl:true,minZoom:10,maxZoom:18,zoomAnimation:false,fadeAnimation:false,markerZoomAnimation:false}).setView(center,zoom);const bounds=[[-23.64,-46.78],[-23.47,-46.54]],image=id==='dashboard-map'?'/assets/map-monitoring.png':'/assets/map-route-active.png';let fallback=false;const tiles=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles &copy; Esri'}).on('tileerror',()=>{if(fallback)return;fallback=true;m.removeLayer(tiles);L.imageOverlay(image,bounds,{opacity:.9,interactive:false}).addTo(m)}).addTo(m);L.control.zoom({position:'bottomright'}).addTo(m);state.maps[id]=m;requestAnimationFrame(()=>m.invalidateSize());return m}
+function map(id, center = [-23.56,-46.66], zoom = 12) {
+  state.maps[id]?.remove();
+  const m = L.map(id, {zoomControl:false, minZoom:4, maxZoom:18, zoomAnimation:false, fadeAnimation:false}).setView(center, zoom);
+  const status = L.control({position:'topleft'});
+  status.onAdd = () => {
+    const notice = L.DomUtil.create('div', 'map-tile-notice');
+    notice.setAttribute('role', 'status');
+    notice.hidden = true;
+    notice.textContent = 'Parte do mapa demorou a carregar. Mova o mapa ou ajuste o zoom.';
+    return notice;
+  };
+  status.addTo(m);
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom:18, attribution:'Tiles &copy; Esri'
+  }).on('loading', () => { status.getContainer().hidden = true; })
+    .on('tileerror', () => { status.getContainer().hidden = false; })
+    .addTo(m);
+  L.control.zoom({position:'bottomright'}).addTo(m);
+  state.maps[id] = m;
+  requestAnimationFrame(() => { if (state.maps[id] === m) m.invalidateSize(); });
+  return m;
+}
 async function loadDashboard(){try{const [dash,deliveries,vehicles]=await Promise.all([api('/dashboard'),api('/deliveries'),api('/vehicles')]);state.dashboard=dash;state.deliveries=deliveries.data;state.vehicles=vehicles.data;buildNotifications(state.deliveries);$('#today-label').textContent=new Intl.DateTimeFormat('pt-BR',{weekday:'long',day:'numeric',month:'long'}).format(new Date()).toUpperCase();const cards=[['Entregas ativas',dash.deliveries.active,`${dash.deliveries.onTimeRate}% no prazo`,'#e8f5fb'],['Concluídas',dash.deliveries.delivered,'hoje na operação','#e8f8f4'],['Veículos em rota',dash.vehicles.active,`${dash.vehicles.available} disponíveis`,'#fff5db'],['Rotas ativas',dash.routes.active,`${num(dash.routes.distanceKm,1)} km mapeados`,'#f2edf6']];$('#kpi-grid').innerHTML=cards.map(c=>`<article class="kpi-card" style="--tint:${c[3]}"><span>${c[0]}</span><strong>${num(c[1])}</strong><small>${c[2]}</small></article>`).join('');$('#recent-deliveries').innerHTML=dash.recentDeliveries.map(d=>`<button class="delivery-item" onclick="openDelivery(${d.id})" style="border-left:0;border-right:0;border-top:0;background:transparent;text-align:left;width:100%;cursor:pointer"><span class="delivery-icon">${icon('box')}</span><span><strong>${esc(d.recipient)}</strong><small>${esc(d.code)} · ${date(d.scheduled_at)}</small></span><span class="badge badge--${badge(d.status)}">${labels[d.status]}</span></button>`).join('');$('#co2-value').textContent=num(dash.sustainability.co2SavedKg,1);$('#eco-progress').value=dash.sustainability.co2SavedKg;$('#sidebar-co2').textContent=`${num(dash.sustainability.co2SavedKg,1)} kg de CO₂ evitados`;const m=map('dashboard-map');const points=state.deliveries.filter(d=>d.latitude&&d.longitude);points.forEach(d=>L.marker([d.latitude,d.longitude],{icon:marker(d.status==='ATRASADA'?'#e15d60':d.status==='ENTREGUE'?'#ffb51b':'#147fbd')}).bindPopup(`<strong>${esc(d.code)}</strong><br>${esc(d.recipient)}`).addTo(m));if(points.length)m.fitBounds(points.map(d=>[d.latitude,d.longitude]),{padding:[35,35]});renderChart()}catch(err){toast(err.message,'error')}}
 function renderChart(){if(state.chart)state.chart.destroy();state.chart=new Chart($('#performance-chart'),{type:'line',data:{labels:['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'],datasets:[{data:[18,24,21,32,37,31,44],borderColor:'#147fbd',backgroundColor:'rgba(20,127,189,.1)',fill:true,tension:.42,pointRadius:3,pointBackgroundColor:'#16c8bd'}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{x:{grid:{display:false}},y:{beginAtZero:true,border:{display:false},grid:{color:'#efefec'}}}}})}
 
@@ -61,11 +82,127 @@ async function changeDeliveryStatus(id,status){if(!can('deliveries'))return toas
 
 async function loadVehicles(){try{state.vehicles=(await api('/vehicles')).data;const summary={Total:state.vehicles.length,'Em rota':state.vehicles.filter(x=>x.status==='EM_ROTA').length,Disponíveis:state.vehicles.filter(x=>x.status==='DISPONIVEL').length,'Baixa emissão':state.vehicles.filter(x=>['ELETRICO','BICICLETA'].includes(x.type)).length};$('#fleet-summary').innerHTML=Object.entries(summary).map(([k,v])=>`<div class="summary-item"><span>${k}</span><strong>${v}</strong></div>`).join('');$('#vehicles-grid').innerHTML=state.vehicles.map(v=>`<article class="vehicle-card"><div class="vehicle-visual">${icon('truck')}</div><div class="vehicle-top"><span class="section-label">${esc(v.type)}</span><span class="badge badge--${badge(v.status)}">${labels[v.status]}</span></div><h3>${esc(v.model)}</h3><p>${esc(v.plate)} · ${esc(v.driver_name||'Sem condutor')}</p><div class="vehicle-stats"><div><small>Capacidade</small><strong>${num(v.capacity_kg)} kg</strong></div><div><small>Energia</small><strong>${['ELETRICO','BICICLETA'].includes(v.type)?'Baixa emissão':'Combustão'}</strong></div></div>${can('fleet')?`<div class="row-actions" style="margin-top:18px"><button onclick="openEntityModal('vehicles',${v.id})">Editar</button><button onclick="deleteEntity('vehicles',${v.id})">Excluir</button></div>`:''}</article>`).join('')}catch(err){toast(err.message,'error')}}
 
-async function lookupRouteCep(cepInput,nameInput){const digits=cepInput.value.replace(/\D/g,'');if(digits.length!==8)throw new Error('Informe um CEP válido com 8 números.');cepInput.value=formatCep(digits);cepInput.classList.add('is-loading');try{const location=await api(`/geocoding/cep/${digits}`);cepInput.dataset.lat=location.latitude;cepInput.dataset.lng=location.longitude;nameInput.value=location.address;return location}finally{cepInput.classList.remove('is-loading')}}
-function bindRouteCep(cepInput,nameInput){cepInput.addEventListener('input',()=>{cepInput.value=formatCep(cepInput.value);delete cepInput.dataset.lat;delete cepInput.dataset.lng;nameInput.value=''});cepInput.addEventListener('blur',()=>{if(cepInput.value.replace(/\D/g,'').length===8)lookupRouteCep(cepInput,nameInput).catch(err=>toast(err.message,'error'))})}
-async function loadRoutes(){try{if(!$('#route-stops').children.length){addStop();addStop()}const originCep=$('#route-origin-cep'),originName=$('#route-origin-name');if(!originCep.dataset.bound){bindRouteCep(originCep,originName);originCep.dataset.bound='true'}if(!originCep.dataset.lat)await lookupRouteCep(originCep,originName);const m=map('route-map',[-23.557,-46.66],13);setTimeout(()=>m.invalidateSize(),80)}catch(err){toast(err.message,'error')}}
-function addStop(){const row=document.createElement('div');row.className='stop-row';row.innerHTML='<input class="stop-cep" inputmode="numeric" autocomplete="postal-code" placeholder="CEP da parada" aria-label="CEP da parada"><input class="stop-name" placeholder="Nome ou endereço automático" aria-label="Nome da parada"><button type="button" aria-label="Remover parada">×</button>';const cep=$('.stop-cep',row),name=$('.stop-name',row);bindRouteCep(cep,name);row.querySelector('button').onclick=()=>row.remove();$('#route-stops').append(row)}
-$('#add-stop').addEventListener('click',()=>{if(can('routes'))addStop()});$('#optimize-route').addEventListener('click',async()=>{if(!can('routes'))return toast('Seu perfil não permite calcular rotas.','error');const button=$('#optimize-route');button.disabled=true;button.textContent='Consultando CEPs...';try{const originCep=$('#route-origin-cep'),originName=$('#route-origin-name');if(!originCep.dataset.lat)await lookupRouteCep(originCep,originName);const rows=$$('.stop-row');if(rows.length<2)throw new Error('Adicione pelo menos duas paradas.');await Promise.all(rows.map(row=>{const cep=$('.stop-cep',row);return cep.dataset.lat?null:lookupRouteCep(cep,$('.stop-name',row))}));const lat=Number(originCep.dataset.lat),lng=Number(originCep.dataset.lng);const stops=rows.map((row,i)=>{const cep=$('.stop-cep',row);return{id:i+1,name:$('.stop-name',row).value||`Parada ${i+1}`,lat:Number(cep.dataset.lat),lng:Number(cep.dataset.lng)}});button.textContent='Calculando pelas ruas...';const r=await api('/optimization/route',{method:'POST',body:JSON.stringify({origin:{name:originName.value||'Origem',lat,lng},stops,options:{averageSpeed:29,serviceMinutes:7,slaMinutes:180}})});const real=r.routingMode==='road';$('#route-result').innerHTML=`<h4>Melhor sequência</h4><p class="route-mode">${real?'Rota viária real':'Estimativa sem conexão com o roteador'}</p><ol>${r.orderedStops.map(s=>`<li>${esc(s.name)} <small>${num(s.legDistanceKm,1)} km</small></li>`).join('')}</ol><div class="route-metrics"><div><small>Distância</small><strong>${num(r.distanceKm,1)} km</strong></div><div><small>Tempo</small><strong>${r.durationMinutes} min</strong></div><div><small>Economia</small><strong>${num(r.savedDistanceKm,1)} km</strong></div><div><small>CO₂ evitado</small><strong>${num(r.co2SavedKg,1)} kg</strong></div></div>`;$('#route-result').classList.remove('hidden');const m=map('route-map',[lat,lng],13),stopsPoints=[[lat,lng],...r.orderedStops.map(s=>[s.lat,s.lng])],linePoints=real&&r.geometry?.length?r.geometry:stopsPoints;L.polyline(linePoints,{color:'#16c8bd',weight:6,opacity:.92}).addTo(m);stopsPoints.forEach((p,i)=>L.marker(p,{icon:marker(i?'#16c8bd':'#147fbd')}).bindPopup(i?esc(r.orderedStops[i-1].name):esc(originName.value||'Origem')).addTo(m));m.fitBounds(linePoints,{padding:[40,40]})}catch(err){toast(err.message,'error')}finally{button.disabled=false;button.textContent='Otimizar rota'}});
+const cepRequests = new WeakMap();
+const cepDigits = (value) => value.replace(/\D/g, '');
+
+function lookupCepInput(input) {
+  const digits = cepDigits(input.value);
+  if (digits.length !== 8) throw new Error('Informe um CEP válido com 8 números.');
+  const previous = cepRequests.get(input);
+  if (previous?.cep === digits) return previous.promise;
+  const request = {cep:digits};
+  input.classList.add('is-loading');
+  request.promise = api(`/geocoding/cep/${digits}`).then((location) => {
+    if (cepRequests.get(input) !== request || cepDigits(input.value) !== digits || !input.isConnected) {
+      throw new DOMException('O CEP foi alterado durante a consulta.', 'AbortError');
+    }
+    return location;
+  }).catch((error) => {
+    if (cepRequests.get(input) === request) cepRequests.delete(input);
+    throw error;
+  }).finally(() => {
+    const current = cepRequests.get(input);
+    if (!current || current === request) input.classList.remove('is-loading');
+  });
+  cepRequests.set(input, request);
+  return request.promise;
+}
+
+function reportCepError(error) {
+  if (error.name !== 'AbortError') toast(error.message, 'error');
+}
+
+async function routePoint(cepInput, nameInput) {
+  const location = await lookupCepInput(cepInput);
+  if (!nameInput.value.trim()) nameInput.value = location.address;
+  return {name:nameInput.value, lat:location.latitude, lng:location.longitude};
+}
+
+function bindCep(cepInput, onChange, onLookup) {
+  cepInput.addEventListener('input', () => {
+    cepInput.value = formatCep(cepInput.value);
+    cepRequests.delete(cepInput);
+    cepInput.classList.remove('is-loading');
+    onChange();
+  });
+  cepInput.addEventListener('blur', () => {
+    if (cepDigits(cepInput.value).length === 8) onLookup().catch(reportCepError);
+  });
+}
+
+function bindRouteCep(cepInput, nameInput) {
+  bindCep(cepInput, () => { nameInput.value = ''; }, () => routePoint(cepInput, nameInput));
+}
+
+const routeOrigin = [$('#route-origin-cep'), $('#route-origin-name')];
+const routeDestination = [$('#route-destination-cep'), $('#route-destination-name')];
+bindRouteCep(...routeOrigin);
+bindRouteCep(...routeDestination);
+
+async function loadRoutes() {
+  try {
+    if (state.maps['route-map']) state.maps['route-map'].invalidateSize();
+    else map('route-map', [-23.557, -46.66], 13);
+    if (can('routes') && !routeOrigin[1].value && cepDigits(routeOrigin[0].value).length === 8) {
+      await routePoint(...routeOrigin);
+    }
+  } catch (error) { reportCepError(error); }
+}
+
+function addStop() {
+  if ($$('.stop-row').length >= 10) return toast('Adicione até 10 paradas.', 'error');
+  const row = document.createElement('div');
+  row.className = 'stop-row';
+  row.innerHTML = '<input class="stop-cep" inputmode="numeric" autocomplete="postal-code" placeholder="CEP da parada" aria-label="CEP da parada"><input class="stop-name" placeholder="Nome ou endereço automático" aria-label="Nome da parada"><button type="button" aria-label="Remover parada">×</button>';
+  bindRouteCep($('.stop-cep', row), $('.stop-name', row));
+  row.querySelector('button').onclick = () => row.remove();
+  $('#route-stops').append(row);
+}
+
+$('#add-stop').addEventListener('click', () => { if (can('routes')) addStop(); });
+$('#optimize-route').addEventListener('click', async () => {
+  if (!can('routes')) return toast('Seu perfil não permite calcular rotas.', 'error');
+  const button = $('#optimize-route');
+  const result = $('#route-result');
+  const rows = $$('.stop-row');
+  const inputs = [routeOrigin, ...rows.map((row) => [$('.stop-cep', row), $('.stop-name', row)]), routeDestination];
+  const controls = [...$$('#view-routes input, #route-stops button'), $('#add-stop'), button];
+  controls.forEach((control) => { control.disabled = true; });
+  button.textContent = 'Consultando CEPs...';
+  result.classList.add('hidden');
+  try {
+    const m = map('route-map', [-23.557, -46.66], 13);
+    const [origin, ...points] = await Promise.all(inputs.map((fields) => routePoint(...fields)));
+    const destination = points.pop();
+    button.textContent = 'Calculando pelas ruas...';
+    const route = await api('/optimization/route', {
+      method:'POST',
+      body:JSON.stringify({origin, destination, stops:points, options:{averageSpeed:29, serviceMinutes:7, slaMinutes:180}})
+    });
+    const real = route.routingMode === 'road';
+    const saved = route.savedDistanceKm == null ? '—' : `${num(route.savedDistanceKm, 1)} km`;
+    const co2 = route.co2SavedKg == null ? '—' : `${num(route.co2SavedKg, 1)} kg`;
+    result.innerHTML = `<h4>Sequência do trajeto</h4><p class="route-mode">${real ? 'Rota pelas ruas · OSRM' : 'Roteador indisponível. Exibindo estimativas em linha reta.'}</p>
+      <ol>${route.orderedStops.map((stop) => `<li>${esc(stop.name)} <small>${num(stop.legDistanceKm, 1)} km</small></li>`).join('')}</ol>
+      <div class="route-metrics"><div><small>Distância</small><strong>${num(route.distanceKm, 1)} km</strong></div><div><small>Tempo</small><strong>${route.durationMinutes} min</strong></div>
+      <div><small>Economia</small><strong>${saved}</strong></div><div><small>CO₂ evitado</small><strong>${co2}</strong></div></div>`;
+    result.classList.remove('hidden');
+    const markers = [origin, ...route.orderedStops].map(({lat, lng}) => [lat, lng]);
+    if (real) {
+      L.polyline(route.geometry, {color:'#16c8bd', weight:6, opacity:.92}).addTo(m);
+      m.attributionControl.addAttribution('<a href="https://project-osrm.org/">OSRM</a> · &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>');
+    }
+    [origin, ...route.orderedStops].forEach((point, index) => {
+      const label = index === 0 ? 'Origem' : index === markers.length - 1 ? 'Destino' : `Parada ${index}`;
+      L.marker(markers[index], {icon:marker(index ? '#16c8bd' : '#147fbd')}).bindPopup(`<strong>${label}</strong><br>${esc(point.name)}`).addTo(m);
+    });
+    m.fitBounds(real ? [...route.geometry, ...markers] : markers, {padding:[40,40], maxZoom:16});
+  } catch (error) { reportCepError(error); }
+  finally {
+    controls.forEach((control) => { control.disabled = false; });
+    button.textContent = 'Otimizar rota';
+  }
+});
 
 async function loadSimulations(){try{state.simulations=(await api('/simulations')).data;renderSimulations()}catch(err){toast(err.message,'error')}}
 function renderSimulations(){$('#simulations-table').innerHTML=state.simulations.map(s=>`<tr><td><strong>${esc(s.name)}</strong><br><small>${date(s.created_at)}</small></td><td>${num(s.distance_km,1)} km</td><td>${s.duration_minutes} min</td><td>R$ ${num(s.cost_estimate,2)}</td><td><span class="badge badge--${s.service_level>=85?'success':'warning'}">${num(s.service_level)}%</span></td></tr>`).join('')||'<tr><td colspan="5">Nenhuma simulação salva.</td></tr>'}
@@ -77,9 +214,83 @@ async function loadUsers(){try{state.users=(await api('/users')).data;$('#users-
 const defs={deliveries:[['recipient','Destinatário','text'],['cep','CEP','text'],['address','Endereço','text','full'],['priority','Prioridade','select',['BAIXA','MEDIA','ALTA','URGENTE']],['status','Status','select',['PENDENTE','EM_TRANSITO','ENTREGUE','ATRASADA','CANCELADA']],['vehicle_id','Veículo','vehicle'],['scheduled_at','Agendamento','datetime-local'],['notes','Observações','textarea','full']],vehicles:[['plate','Placa','text'],['model','Modelo','text'],['type','Tipo','select',['ELETRICO','UTILITARIO','CAMINHAO','MOTO','BICICLETA']],['capacity_kg','Capacidade kg','number'],['status','Status','select',['DISPONIVEL','EM_ROTA','MANUTENCAO','INATIVO']],['driver_name','Condutor','text'],['cep','CEP','text'],['location_name','Localização','readonly','full']],users:[['name','Nome','text'],['email','E-mail','email'],['password','Senha','password'],['role','Perfil','select',['ADMIN','MANAGER','OPERATOR','VIEWER']],['active','Status','select',[['1','Ativo'],['0','Inativo']]]]};
 function field([name,label,type,optsOrClass,maybeClass],d){const cls=(['textarea','readonly'].includes(type)?optsOrClass:maybeClass)||'';let c;if(type==='select'){const opts=optsOrClass.map(x=>Array.isArray(x)?x:[x,labels[x]||x]);c=`<select name="${name}">${opts.map(([v,l])=>`<option value="${v}" ${String(d[name]??'')===String(v)?'selected':''}>${l}</option>`).join('')}</select>`}else if(type==='vehicle')c=`<select name="${name}"><option value="">Sem veículo</option>${state.vehicles.map(v=>`<option value="${v.id}" ${d[name]===v.id?'selected':''}>${esc(v.plate)} — ${esc(v.model)}</option>`).join('')}</select>`;else if(type==='textarea')c=`<textarea name="${name}" rows="3">${esc(d[name]||'')}</textarea>`;else if(type==='readonly')c=`<input name="${name}" value="${esc(d[name]||'')}" readonly>`;else{let value=d[name]??'';if(type==='datetime-local'&&value)value=new Date(value).toISOString().slice(0,16);c=`<input name="${name}" type="${type}" value="${esc(value)}" ${type==='number'?'step="any"':''}>`}return`<label class="${cls}">${label}${c}</label>`}
 function formatCep(value){const digits=String(value||'').replace(/\D/g,'').slice(0,8);return digits.length>5?`${digits.slice(0,5)}-${digits.slice(5)}`:digits}
-async function fillAddressFromCep(){const input=$('#modal-fields [name=cep]');if(!input)return null;const digits=input.value.replace(/\D/g,'');if(!digits)return null;if(digits.length!==8)throw new Error('Informe um CEP válido com 8 números.');input.value=formatCep(digits);input.classList.add('is-loading');try{const location=await api(`/geocoding/cep/${digits}`);const address=$('#modal-fields [name=address],#modal-fields [name=location_name]');if(address&&(!address.value.trim()||address.dataset.auto==='true')){address.value=location.address;address.dataset.auto='true'}state.edit.location=location;return location}finally{input.classList.remove('is-loading')}}
-async function openEntityModal(resource,id=null){try{if(resource==='deliveries'&&!state.vehicles.length)state.vehicles=(await api('/vehicles')).data;const d=id?await api(`/${resource}/${id}`):{};state.edit={resource,id,data:d,location:null};$('#modal-eyebrow').textContent=id?'EDIÇÃO':'NOVO CADASTRO';$('#modal-title').textContent={deliveries:id?'Editar entrega':'Nova entrega',vehicles:id?'Editar veículo':'Novo veículo',users:id?'Editar usuário':'Novo usuário'}[resource];$('#modal-fields').innerHTML=defs[resource].map(x=>field(x,d)).join('');if(['deliveries','vehicles'].includes(resource)){const cep=$('#modal-fields [name=cep]');cep.placeholder='00000-000';cep.inputMode='numeric';cep.autocomplete='postal-code';cep.addEventListener('input',()=>{cep.value=formatCep(cep.value);state.edit.location=null;const target=$('#modal-fields [name=address],#modal-fields [name=location_name]');if(target)target.value=''});cep.addEventListener('blur',()=>fillAddressFromCep().catch(err=>toast(err.message,'error')));const target=$('#modal-fields [name=address],#modal-fields [name=location_name]');target.placeholder=resource==='deliveries'?'Preenchido pelo CEP; acrescente o número':'Preenchido automaticamente pelo CEP';if(resource==='deliveries')target.addEventListener('input',()=>target.dataset.auto='false')}$('#modal-error').classList.add('hidden');$('#entity-modal').showModal()}catch(err){toast(err.message,'error')}}window.openEntityModal=openEntityModal;
+async function fillAddressFromCep(input, address) {
+  const location = await lookupCepInput(input);
+  if ($('#entity-modal').open && !address.value.trim()) address.value = location.address;
+  return location;
+}
+
+async function openEntityModal(resource, id = null) {
+  try {
+    if (resource === 'deliveries' && !state.vehicles.length) state.vehicles = (await api('/vehicles')).data;
+    const data = id ? await api(`/${resource}/${id}`) : {};
+    state.edit = {resource, id, data};
+    $('#modal-eyebrow').textContent = id ? 'EDIÇÃO' : 'NOVO CADASTRO';
+    $('#modal-title').textContent = {
+      deliveries:id ? 'Editar entrega' : 'Nova entrega',
+      vehicles:id ? 'Editar veículo' : 'Novo veículo',
+      users:id ? 'Editar usuário' : 'Novo usuário'
+    }[resource];
+    $('#modal-fields').innerHTML = defs[resource].map((definition) => field(definition, data)).join('');
+    const cep = $('#modal-fields [name=cep]');
+    if (cep) {
+      cep.value = formatCep(cep.value);
+      cep.placeholder = '00000-000';
+      cep.inputMode = 'numeric';
+      cep.autocomplete = 'postal-code';
+      const target = $('#modal-fields [name=address],#modal-fields [name=location_name]');
+      target.placeholder = resource === 'deliveries' ? 'Preenchido pelo CEP; acrescente o número' : 'Preenchido automaticamente pelo CEP';
+      bindCep(cep, () => { target.value = ''; }, () => fillAddressFromCep(cep, target));
+    }
+    $('#modal-error').classList.add('hidden');
+    $('#entity-modal').showModal();
+  } catch (error) { toast(error.message, 'error'); }
+}
+window.openEntityModal = openEntityModal;
 $('#modal-close').addEventListener('click',()=>$('#entity-modal').close());$('#modal-cancel').addEventListener('click',()=>$('#entity-modal').close());$$('[data-action=new-delivery]').forEach(b=>b.addEventListener('click',()=>openEntityModal('deliveries')));$('[data-action=new-vehicle]').addEventListener('click',()=>openEntityModal('vehicles'));$('[data-action=new-user]').addEventListener('click',()=>openEntityModal('users'));
-$('#entity-form').addEventListener('submit',async e=>{e.preventDefault();const submit=e.currentTarget.querySelector('[type=submit]');submit.disabled=true;const form=Object.fromEntries(new FormData(e.currentTarget));Object.keys(form).forEach(k=>{if(form[k]==='')form[k]=null});if(state.edit.resource==='users'&&!form.password)delete form.password;try{if(['deliveries','vehicles'].includes(state.edit.resource)){let location=state.edit.location;if(form.cep&&!location)location=await fillAddressFromCep();delete form.cep;delete form.location_name;if(location){form.latitude=location.latitude;form.longitude=location.longitude}else if(state.edit.id){form.latitude=state.edit.data.latitude;form.longitude=state.edit.data.longitude}else throw new Error('Informe o CEP para localizar o registro no mapa.')}await api(`/${state.edit.resource}${state.edit.id?`/${state.edit.id}`:''}`,{method:state.edit.id?'PUT':'POST',body:JSON.stringify(form)});$('#entity-modal').close();toast('Registro salvo com sucesso.');navigate(state.currentView)}catch(err){$('#modal-error').textContent=err.message;$('#modal-error').classList.remove('hidden')}finally{submit.disabled=false}});
+$('#entity-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const formElement = event.currentTarget;
+  const submit = formElement.querySelector('[type=submit]');
+  const edit = state.edit;
+  const errorMessage = $('#modal-error');
+  submit.disabled = true;
+  errorMessage.classList.add('hidden');
+  try {
+    const cep = formElement.elements.namedItem('cep');
+    let location;
+    if (cep) {
+      const target = formElement.elements.namedItem(edit.resource === 'deliveries' ? 'address' : 'location_name');
+      const digits = cepDigits(cep.value);
+      if (digits && (!edit.id || digits !== cepDigits(edit.data.cep || ''))) location = await fillAddressFromCep(cep, target);
+      else if (!edit.id || (!digits && edit.data.cep)) throw new Error('Informe o CEP para localizar o registro no mapa.');
+    }
+    if (edit !== state.edit || !$('#entity-modal').open) return;
+    const form = Object.fromEntries(new FormData(formElement));
+    for (const key of Object.keys(form)) {
+      if (form[key] === '') form[key] = null;
+    }
+    if (edit.resource === 'users' && !form.password) delete form.password;
+    if (cep) {
+      delete form.location_name;
+      if (location) {
+        form.cep = formatCep(location.cep);
+        form.latitude = location.latitude;
+        form.longitude = location.longitude;
+      }
+    }
+    await api(`/${edit.resource}${edit.id ? `/${edit.id}` : ''}`, {
+      method:edit.id ? 'PUT' : 'POST',
+      body:JSON.stringify(form)
+    });
+    if (edit === state.edit) $('#entity-modal').close();
+    toast('Registro salvo com sucesso.');
+    navigate(state.currentView);
+  } catch (error) {
+    if (error.name === 'AbortError' || edit !== state.edit) return;
+    errorMessage.textContent = error.message;
+    errorMessage.classList.remove('hidden');
+  } finally { submit.disabled = false; }
+});
 async function deleteEntity(resource,id){if(!confirm('Tem certeza que deseja excluir este registro?'))return;try{await api(`/${resource}/${id}`,{method:'DELETE'});toast('Registro excluído.');navigate(state.currentView)}catch(err){toast(err.message,'error')}}window.deleteEntity=deleteEntity;
 routePage();

@@ -11,7 +11,16 @@
     "schemas": {
       "Login": { "type": "object", "required": ["email", "password"], "properties": { "email": { "type": "string", "format": "email" }, "password": { "type": "string", "format": "password" } } },
       "Vehicle": { "type": "object", "properties": { "id": { "type": "integer" }, "plate": { "type": "string" }, "model": { "type": "string" }, "type": { "type": "string" }, "capacity_kg": { "type": "number" }, "status": { "type": "string" }, "driver_name": { "type": "string" } } },
-      "Delivery": { "type": "object", "properties": { "id": { "type": "integer" }, "code": { "type": "string" }, "recipient": { "type": "string" }, "address": { "type": "string" }, "priority": { "type": "string" }, "status": { "type": "string" }, "latitude": { "type": "number" }, "longitude": { "type": "number" } } }
+      "Delivery": { "type": "object", "properties": { "id": { "type": "integer" }, "code": { "type": "string" }, "recipient": { "type": "string" }, "address": { "type": "string" }, "priority": { "type": "string" }, "status": { "type": "string" }, "latitude": { "type": "number" }, "longitude": { "type": "number" } } },
+      "RoutePoint": {
+        "type": "object",
+        "required": ["lat", "lng"],
+        "properties": {
+          "name": { "type": "string" },
+          "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+          "lng": { "type": "number", "minimum": -180, "maximum": 180 }
+        }
+      }
     }
   },
   "security": [{ "bearerAuth": [] }],
@@ -29,7 +38,46 @@
     "/routes": { "get": { "summary": "Lista rotas", "responses": { "200": { "description": "Lista de rotas" } } }, "post": { "summary": "Cadastra uma rota", "responses": { "201": { "description": "Rota cadastrada" } } } },
     "/simulations": { "get": { "summary": "Lista simulações", "responses": { "200": { "description": "Lista de simulações" } } } },
     "/simulations/run": { "post": { "summary": "Executa e salva uma simulação", "responses": { "201": { "description": "Resultado da simulação" } } } },
-    "/optimization/route": { "post": { "summary": "Otimiza a sequência de paradas", "responses": { "200": { "description": "Rota otimizada e indicadores" } } } },
+    "/geocoding/cep/{cep}": {
+      "get": {
+        "summary": "Consulta endereço e coordenadas de um CEP",
+        "parameters": [{ "name": "cep", "in": "path", "required": true, "schema": { "type": "string" }, "example": "01001000" }],
+        "responses": {
+          "200": { "description": "Endereço e coordenadas encontrados" },
+          "404": { "description": "CEP não encontrado" },
+          "422": { "description": "CEP inválido ou sem coordenadas" },
+          "503": { "description": "Provedores de CEP indisponíveis" }
+        }
+      }
+    },
+    "/optimization/route": {
+      "post": {
+        "summary": "Calcula o trajeto entre a origem e um destino fixo, com paradas opcionais",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": {
+            "schema": {
+              "type": "object",
+              "required": ["origin"],
+              "anyOf": [{ "required": ["destination"] }, { "required": ["stops"], "properties": { "stops": { "minItems": 1 } } }],
+              "properties": {
+                "origin": { "$ref": "#/components/schemas/RoutePoint" },
+                "destination": { "$ref": "#/components/schemas/RoutePoint" },
+                "stops": { "type": "array", "maxItems": 10, "items": { "$ref": "#/components/schemas/RoutePoint" } }
+              }
+            },
+            "example": {
+              "origin": { "name": "Praça da Sé", "lat": -23.55008, "lng": -46.63408 },
+              "destination": { "name": "Avenida Paulista", "lat": -23.56322, "lng": -46.65426 }
+            }
+          } }
+        },
+        "responses": {
+          "200": { "description": "Trajeto viário com geometria ou estimativa identificada por routingMode" },
+          "422": { "description": "Dados da rota inválidos" }
+        }
+      }
+    },
     "/reports/deliveries.csv": { "get": { "summary": "Exporta entregas em CSV", "responses": { "200": { "description": "Arquivo CSV" } } } }
   }
 }

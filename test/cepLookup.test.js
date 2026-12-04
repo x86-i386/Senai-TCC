@@ -9,8 +9,7 @@ test('normaliza e consulta CEP retornando endereço e coordenadas', async () => 
     return {
       ok: true,
       json: async () => ({
-        street: 'Praça da Sé', neighborhood: 'Sé', city: 'São Paulo', state: 'SP',
-        location: { coordinates: { latitude: '-23.5505', longitude: '-46.6333' } }
+        address: 'Praça da Sé', district: 'Sé', city: 'São Paulo', state: 'SP', lat: '-23.5505', lng: '-46.6333'
       })
     };
   };
@@ -24,4 +23,37 @@ test('normaliza e consulta CEP retornando endereço e coordenadas', async () => 
 
 test('rejeita CEP incompleto antes da consulta externa', async () => {
   await assert.rejects(() => lookupCep('123', { fetchImpl: async () => assert.fail('não deveria consultar') }), /CEP válido/);
+});
+
+test('usa o provedor alternativo quando a consulta de CEP falha', async () => {
+  const result = await lookupCep('01310100', { fetchImpl: async (url) => {
+    if (url.includes('awesomeapi')) throw new Error('Indisponível');
+    assert.match(url, /brasilapi/);
+    return { ok: true, json: async () => ({
+      street: 'Avenida Paulista', city: 'São Paulo', state: 'SP',
+      location: { coordinates: { latitude: -23.56, longitude: -46.65 } }
+    }) };
+  } });
+  assert.equal(result.street, 'Avenida Paulista');
+  assert.equal(result.longitude, -46.65);
+});
+
+test('não confunde falha de provedor com CEP inexistente', async () => {
+  const fetchImpl = async (url) => {
+    if (url.includes('brasilapi')) return { ok: false, status: 404, json: async () => ({ type: 'service_error' }) };
+    throw new Error('Indisponível');
+  };
+  await assert.rejects(() => lookupCep('01001000', { fetchImpl }), { status: 503 });
+  await assert.rejects(() => lookupCep('99999999', {
+    fetchImpl: async (url) => url.includes('viacep')
+      ? { ok: true, json: async () => ({ erro: 'true' }) } : fetchImpl(url)
+  }), { status: 404 });
+});
+
+test('recusa coordenadas vazias de um CEP que existe', async () => {
+  await assert.rejects(() => lookupCep('01001000', { fetchImpl: async (url) => {
+    if (url.includes('awesomeapi')) return { ok: true, json: async () => ({ city: 'São Paulo', state: 'SP', lat: null, lng: '' }) };
+    if (url.includes('viacep')) return { ok: true, json: async () => ({ localidade: 'São Paulo', uf: 'SP' }) };
+    throw new Error('Indisponível');
+  } }), { status: 422, message: /sem coordenadas/ });
 });

@@ -41,9 +41,10 @@ test('login emite JWT para credenciais válidas', async () => {
 test('código da entrega é criado automaticamente pelo servidor', async () => {
   const response = await request(app).post('/api/deliveries').set('Authorization', `Bearer ${token}`).send({
     recipient: 'Cliente Automático', address: 'Praça da Sé, 1', latitude: -23.5505, longitude: -46.6333,
-    priority: 'MEDIA', status: 'PENDENTE', vehicle_id: null, notes: ''
+    priority: 'MEDIA', status: 'PENDENTE', vehicle_id: null, notes: '', cep: '01001-000', scheduled_at: null
   }).expect(201);
   assert.match(response.body.code, /^ENT-\d+$/);
+  assert.equal(response.body.cep, '01001-000');
 });
 
 test('perfis aplicam permissões diferentes no backend', async () => {
@@ -80,4 +81,27 @@ test('otimização retorna sequência e métricas', async () => {
   const response = await request(app).post('/api/optimization/route').set('Authorization', `Bearer ${token}`).send({ origin: { lat: -23.5505, lng: -46.6333 }, stops: [{ name: 'A', lat: -23.56, lng: -46.65 }, { name: 'B', lat: -23.57, lng: -46.67 }] }).expect(200);
   assert.equal(response.body.orderedStops.length, 2);
   assert.ok(response.body.distanceKm > 0);
+});
+
+test('uma rota direta aceita origem e destino diferentes sem paradas obrigatórias', async () => {
+  const origin = { lat: -23.5505, lng: -46.6333 };
+  const destination = { name: 'Paulista', lat: -23.5632, lng: -46.6543 };
+  const response = await request(app).post('/api/optimization/route').set('Authorization', `Bearer ${operatorToken}`)
+    .send({ origin, destination }).expect(200);
+  assert.deepEqual(response.body.orderedStops.map((stop) => stop.name), ['Paulista']);
+  assert.ok(response.body.distanceKm > 0);
+
+  const legacy = await request(app).post('/api/optimization/route').set('Authorization', `Bearer ${operatorToken}`)
+    .send({ origin, stops: [destination] }).expect(200);
+  assert.equal(legacy.body.distanceKm, response.body.distanceKm);
+});
+
+test('o destino fixo permanece por último após ordenar as paradas', async () => {
+  const response = await request(app).post('/api/optimization/route').set('Authorization', `Bearer ${operatorToken}`)
+    .send({
+      origin: { lat: -23.55, lng: -46.63 },
+      destination: { name: 'Destino', lat: -23.551, lng: -46.631 },
+      stops: [{ name: 'Longe', lat: -23.59, lng: -46.68 }, { name: 'Perto', lat: -23.56, lng: -46.64 }]
+    }).expect(200);
+  assert.deepEqual(response.body.orderedStops.map((stop) => stop.name), ['Perto', 'Longe', 'Destino']);
 });

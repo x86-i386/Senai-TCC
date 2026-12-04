@@ -8,7 +8,7 @@ function haversine(a, b) {
   return EARTH_RADIUS_KM * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
 }
 
-function optimizeRoute(origin, stops, options = {}) {
+function optimizeRoute(origin, stops, options = {}, destination = null) {
   const averageSpeed = Number(options.averageSpeed || 32);
   const serviceMinutes = Number(options.serviceMinutes || 6);
   const emissionFactor = Number(options.emissionFactor || 0.192);
@@ -33,12 +33,19 @@ function optimizeRoute(origin, stops, options = {}) {
     current = next;
   }
 
-  const baselineKm = stops.reduce((sum, stop, index) => {
-    const previous = index === 0 ? origin : stops[index - 1];
+  if (destination) {
+    const legDistanceKm = haversine(current, destination);
+    distanceKm += legDistanceKm;
+    orderedStops.push({ ...destination, originalIndex: stops.length, legDistanceKm: Number(legDistanceKm.toFixed(2)) });
+  }
+
+  const baselineStops = destination ? [...stops, destination] : stops;
+  const baselineKm = baselineStops.reduce((sum, stop, index) => {
+    const previous = index === 0 ? origin : baselineStops[index - 1];
     return sum + haversine(previous, stop);
   }, 0);
-  const durationMinutes = Math.round((distanceKm / averageSpeed) * 60 + serviceMinutes * stops.length);
-  const baselineDuration = Math.round((baselineKm / averageSpeed) * 60 + serviceMinutes * stops.length);
+  const durationMinutes = Math.round((distanceKm / averageSpeed) * 60 + serviceMinutes * baselineStops.length);
+  const baselineDuration = Math.round((baselineKm / averageSpeed) * 60 + serviceMinutes * baselineStops.length);
   const savedDistanceKm = Math.max(0, baselineKm - distanceKm);
 
   return {

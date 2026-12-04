@@ -169,21 +169,35 @@ function createApp(repository) {
   });
 
   app.post('/api/optimization/route', authenticate, authorize('ADMIN', 'MANAGER', 'OPERATOR'), async (req, res) => {
-    const { origin, stops, options = {} } = req.body || {};
-    if (!origin || !Array.isArray(stops) || stops.length < 2) return res.status(422).json({ error: 'Informe a origem e pelo menos duas paradas.' });
-    const points = [origin, ...stops];
-    if (points.some((point) => !Number.isFinite(Number(point.lat)) || !Number.isFinite(Number(point.lng)))) return res.status(422).json({ error: 'As coordenadas informadas são inválidas.' });
+    const { origin, destination, stops = [], options = {} } = req.body || {};
+    if (!origin || !Array.isArray(stops) || (!destination && !stops.length)) {
+      return res.status(422).json({ error: 'Informe a origem e o destino.' });
+    }
+    if (stops.length > 10) return res.status(422).json({ error: 'Adicione até 10 paradas.' });
+    const validCoordinate = (value, limit) =>
+      (typeof value === 'number' || (typeof value === 'string' && value.trim())) &&
+      Number.isFinite(Number(value)) && Math.abs(Number(value)) <= limit;
+    const points = destination ? [origin, ...stops, destination] : [origin, ...stops];
+    if (points.some((point) => !point || !validCoordinate(point.lat, 90) || !validCoordinate(point.lng, 180))) {
+      return res.status(422).json({ error: 'As coordenadas informadas são inválidas.' });
+    }
+    if (!options || typeof options !== 'object' || Array.isArray(options)) {
+      return res.status(422).json({ error: 'As opções da rota são inválidas.' });
+    }
     const normalizedOrigin = { ...origin, lat: Number(origin.lat), lng: Number(origin.lng) };
     const normalizedStops = stops.map((stop) => ({ ...stop, lat: Number(stop.lat), lng: Number(stop.lng) }));
-    const result = optimizeRoute(normalizedOrigin, normalizedStops, options);
+    const normalizedDestination = destination ? { ...destination, lat: Number(destination.lat), lng: Number(destination.lng) } : null;
+    const result = optimizeRoute(normalizedOrigin, normalizedStops, options, normalizedDestination);
     if (config.env !== 'test') {
       try {
         const optimizedPoints = [normalizedOrigin, ...result.orderedStops];
-        const [optimizedRoad, baselineRoad] = await Promise.all([
-          roadRoute(optimizedPoints),
-          roadRoute([normalizedOrigin, ...normalizedStops])
-        ]);
-        const serviceMinutes = Number(options.serviceMinutes || 6) * normalizedStops.length;
+        const baselinePoints = normalizedDestination
+          ? [normalizedOrigin, ...normalizedStops, normalizedDestination]
+          : [normalizedOrigin, ...normalizedStops];
+        const sameOrder = result.orderedStops.every((stop, index) => stop.originalIndex === index);
+        const optimizedRoad = await roadRoute(optimizedPoints);
+        const baselineRoad = sameOrder ? optimizedRoad : await roadRoute(baselinePoints).catch(() => null);
+        const serviceMinutes = Number(options.serviceMinutes || 6) * result.orderedStops.length;
         result.algorithm = 'vizinho-mais-proximo-com-roteamento-viario';
         result.routingMode = 'road';
         result.geometry = optimizedRoad.geometry;
@@ -193,11 +207,13 @@ function createApp(repository) {
         }));
         result.distanceKm = Number(optimizedRoad.distanceKm.toFixed(2));
         result.durationMinutes = Math.round(optimizedRoad.drivingMinutes + serviceMinutes);
-        result.savedDistanceKm = Number(Math.max(0, baselineRoad.distanceKm - optimizedRoad.distanceKm).toFixed(2));
-        result.savedMinutes = Math.max(0, Math.round(baselineRoad.drivingMinutes - optimizedRoad.drivingMinutes));
+        result.serviceLevel = result.durationMinutes <= Number(options.slaMinutes || 180) ? 'DENTRO_DO_SLA' : 'RISCO_DE_ATRASO';
+        result.savedDistanceKm = baselineRoad ? Number(Math.max(0, baselineRoad.distanceKm - optimizedRoad.distanceKm).toFixed(2)) : null;
+        result.savedMinutes = baselineRoad ? Math.max(0, Math.round(baselineRoad.drivingMinutes - optimizedRoad.drivingMinutes)) : null;
         result.estimatedCo2Kg = Number((result.distanceKm * Number(options.emissionFactor || 0.192)).toFixed(2));
-        result.co2SavedKg = Number((result.savedDistanceKm * Number(options.emissionFactor || 0.192)).toFixed(2));
-      } catch (_error) {
+        result.co2SavedKg = baselineRoad ? Number((result.savedDistanceKm * Number(options.emissionFactor || 0.192)).toFixed(2)) : null;
+      } catch (error) {
+        console.warn('Roteamento viário indisponível:', error.message);
         result.routingMode = 'estimated-fallback';
       }
     } else {
@@ -252,7 +268,7 @@ function createApp(repository) {
     console.error(error);
     const duplicate = error.code === '23505';
     const status = duplicate ? 409 : Number(error.status) || 500;
-    res.status(status).json({ error: duplicate ? 'Já existe um registro com esses dados.' : status < 500 ? error.message : 'Erro interno do servidor.' });
+    res.status(status).json({ error: duplicate ? 'Já existe um registro com esses dados.' : status < 500 || error.expose === true ? error.message : 'Erro interno do servidor.' });
   });
   return app;
 }
