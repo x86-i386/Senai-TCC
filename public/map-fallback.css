@@ -10,3 +10,25 @@
   color: #332b3d;
   box-shadow: 0 2px 8px #0002;
 }
+
+.route-map-head {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.route-stop-focus {
+  display: inline;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
+
+.route-comparison {
+  padding: 12px 0 0;
+  color: var(--muted);
+}
+
+.route-comparison p {
+  margin: 6px 0 0;
+}

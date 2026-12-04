@@ -33,7 +33,13 @@
       <button id="optimize-route" class="button button--blue button--full">Otimizar rota</button>
       <div id="route-result" class="route-result hidden"></div>
     </article>
-    <article class="app-card map-card"><div class="card-head"><div><span class="section-label">PRÉVIA</span><h3>Trajeto otimizado</h3></div></div><div id="route-map" class="map route-map"></div></article>
+    <article class="app-card map-card">
+      <div class="card-head route-map-head">
+        <div><span class="section-label">PRÉVIA</span><h3>Trajeto otimizado</h3></div>
+        <button type="button" id="fit-route-map" class="text-link hidden">Enquadrar trajeto</button>
+      </div>
+      <div id="route-map" class="map route-map"></div>
+    </article>
   </div>
 </section>
 <section class="app-view" id="view-simulations"><div class="section-head"><div><span class="section-label">ANÁLISE DE CENÁRIOS</span><h1>Simulações</h1><p>Teste demanda, trânsito e capacidade antes da operação.</p></div></div><div class="simulation-grid"><form id="simulation-form" class="app-card form-card"><h3>Novo cenário</h3><label>Nome<input name="name" value="Operação de sexta-feira"></label><label>Intensidade do trânsito <output id="traffic-output">1,2×</output><input name="traffic" type="range" min=".8" max="2" step=".1" value="1.2"></label><label>Veículos disponíveis<input name="vehicles" type="number" min="1" value="4"></label><label>Entregas previstas<input name="deliveries" type="number" min="2" value="24"></label><button class="button button--blue button--full">Executar simulação</button></form><article id="simulation-result" class="app-card simulation-result"><div class="empty-state"><svg><use href="#i-chart"/></svg><h3>Seu cenário aparecerá aqui</h3><p>Configure os parâmetros e execute a simulação.</p></div></article></div><div class="app-card history-card"><div class="card-head"><div><span class="section-label">HISTÓRICO</span><h3>Simulações salvas</h3></div></div><div class="table-wrap"><table><thead><tr><th>Cenário</th><th>Distância</th><th>Duração</th><th>Custo</th><th>Nível de serviço</th></tr></thead><tbody id="simulations-table"></tbody></table></div></div></section>

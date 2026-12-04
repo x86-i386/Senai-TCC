@@ -182,6 +182,14 @@ function addStop() {
   row.querySelector('button').onclick = () => row.remove();
 }
 
+function routeDuration(minutes) {
+  if (minutes == null) return '—';
+  const hours = Math.floor(minutes / 60);
+  const remaining = minutes % 60;
+  if (!hours) return `${remaining} min`;
+  return remaining ? `${hours} h ${remaining} min` : `${hours} h`;
+}
+
 $('#add-stop').addEventListener('click', () => { if (can('routes')) addStop(); });
 $('#optimize-route').addEventListener('click', async () => {
   if (!can('routes')) return toast('Seu perfil não permite calcular rotas.', 'error');
@@ -208,23 +216,33 @@ $('#optimize-route').addEventListener('click', async () => {
     const routePoints = [origin, ...route.orderedStops];
     const approximate = routePoints.some((point) => point.precision === 'street');
     const metric = (value, unit, digits = 0) => value == null ? '—' : `${num(value, digits)} ${unit}`;
+    const comparison = route.comparison;
+    const preferred = comparison?.selectedOrder === 'alternative' ? 'Alternativa recomendada' : 'Ordem informada recomendada';
+    const extraDistance = comparison && comparison.selectedOrder === 'original'
+      ? comparison.alternativeDistanceKm - route.baselineDistanceKm : 0;
     const comparisonNote = {
       'same-order': rows.length <= 1 ? 'Com até uma parada, a sequência é fixa e a economia fica em zero.' : 'A sequência sugerida coincide com a ordem informada.',
       unavailable:'O roteador não conseguiu comparar as duas sequências. Os valores de economia estão indisponíveis.',
-      road:`Na ordem informada: ${metric(route.baselineDistanceKm, 'km', 2)} e ${metric(route.baselineDurationMinutes, 'min')}.`,
-      estimated:`Na ordem informada, em linha reta: ${metric(route.baselineDistanceKm, 'km', 2)} e ${metric(route.baselineDurationMinutes, 'min')} estimados.`
+      road: comparison ? '' : `Na ordem informada: ${metric(route.baselineDistanceKm, 'km', 2)} e ${routeDuration(route.baselineDurationMinutes)}.`,
+      estimated:`Na ordem informada, em linha reta: ${metric(route.baselineDistanceKm, 'km', 2)} e ${routeDuration(route.baselineDurationMinutes)} estimados.`
     }[route.comparisonMode];
     result.innerHTML = `<h4>Sequência do trajeto</h4><p class="route-mode">${real ? 'Rota pelas ruas · OSRM' : 'Roteador indisponível. Exibindo estimativas em linha reta.'}</p>
       ${approximate ? '<p class="route-mode">Alguns pontos são aproximados pelo logradouro.</p>' : ''}
-      <ol>${route.orderedStops.map((stop) => `<li>${esc(stop.name)} <small>${num(stop.legDistanceKm, 1)} km</small></li>`).join('')}</ol>
+      <ol>${route.orderedStops.map((stop, index) => `<li><button type="button" class="text-link route-stop-focus" data-route-stop="${index + 1}">${esc(stop.name)}</button> <small>${num(stop.legDistanceKm, 1)} km</small></li>`).join('')}</ol>
       <div class="route-metrics">
         <div><small>Distância</small><strong>${metric(route.distanceKm, 'km', 2)}</strong></div>
-        <div><small>Tempo estimado</small><strong>${metric(route.durationMinutes, 'min')}</strong></div>
+        <div><small>Tempo estimado</small><strong>${routeDuration(route.durationMinutes)}</strong></div>
         <div><small>Distância economizada</small><strong>${metric(route.savedDistanceKm, 'km', 2)}</strong></div>
-        <div><small>Tempo economizado</small><strong>${metric(route.savedMinutes, 'min')}</strong></div>
+        <div><small>Tempo economizado</small><strong>${routeDuration(route.savedMinutes)}</strong></div>
         <div><small>CO₂ total estimado</small><strong>${metric(route.estimatedCo2Kg, 'kg', 2)}</strong></div>
         <div><small>CO₂ evitado estimado</small><strong>${metric(route.co2SavedKg, 'kg', 2)}</strong></div>
       </div>
+      ${comparison ? `<div class="route-comparison">
+        <strong>${preferred}</strong>
+        <p>Na ordem informada: ${metric(route.baselineDistanceKm, 'km', 2)} · ${routeDuration(route.baselineDurationMinutes)}</p>
+        <p>Na ordem alternativa: ${metric(comparison.alternativeDistanceKm, 'km', 2)} · ${routeDuration(comparison.alternativeDurationMinutes)} · ${metric(comparison.alternativeEstimatedCo2Kg, 'kg', 2)} de CO₂ estimado</p>
+        ${extraDistance > 0 ? `<p>A alternativa acrescenta ${metric(extraDistance, 'km', 2)} ao trajeto. Por isso a economia sobre a ordem informada é zero.</p>` : ''}
+      </div>` : ''}
       ${comparisonNote ? `<p class="route-mode">${comparisonNote}</p>` : ''}`;
     result.classList.remove('hidden');
     const markers = routePoints.map(({lat, lng}) => [lat, lng]);
@@ -235,11 +253,25 @@ $('#optimize-route').addEventListener('click', async () => {
     if (routePoints.some((point) => point.geocoder === 'photon')) {
       m.attributionControl.addAttribution('<a href="https://photon.komoot.io/">Photon</a> · &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>');
     }
-    routePoints.forEach((point, index) => {
+    const pins = routePoints.map((point, index) => {
       const label = index === 0 ? 'Origem' : index === markers.length - 1 ? 'Destino' : `Parada ${index}`;
-      L.marker(markers[index], {icon:marker(index ? '#16c8bd' : '#147fbd')}).bindPopup(`<strong>${label}</strong><br>${esc(point.name)}`).addTo(m);
+      return L.marker(markers[index], {icon:marker(index ? '#16c8bd' : '#147fbd')}).bindPopup(`<strong>${label}</strong><br>${esc(point.name)}`).addTo(m);
     });
-    m.fitBounds(real ? [...route.geometry, ...markers] : markers, {padding:[40,40], maxZoom:16});
+    $$('[data-route-stop]', result).forEach((stopButton) => {
+      stopButton.addEventListener('click', () => {
+        const pin = pins[Number(stopButton.dataset.routeStop)];
+        m.getContainer().scrollIntoView({block:'nearest'});
+        m.setView(pin.getLatLng(), 15);
+        pin.openPopup();
+      });
+    });
+    const bounds = L.latLngBounds(markers);
+    if (real) route.geometry.forEach((point) => bounds.extend(point));
+    const fit = () => m.invalidateSize({pan:false}).fitBounds(bounds, {padding:[24,24], maxZoom:16, animate:false});
+    const fitButton = $('#fit-route-map');
+    fitButton.classList.remove('hidden');
+    fitButton.onclick = fit;
+    requestAnimationFrame(() => { if (m.getContainer().clientWidth) fit(); });
   } catch (error) { reportCepError(error); }
   finally {
     controls.forEach((control) => { control.disabled = false; });
